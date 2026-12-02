@@ -14,18 +14,62 @@ export async function removeImageBackground(file, { mode = 'quality', onProgress
   } catch {
     // Unsupported or blocked WebGPU: use the CPU implementation.
   }
-  return runWithGpuFallback(device => removeBackground(file, { ...config, device }), gpuAvailable);
+  return runWithGpuFallback(
+    device => removeBackground(file, { ...config, device }),
+    gpuAvailable,
+    hasVisibleContent,
+  );
 }
 
-export async function runWithGpuFallback(run, gpuAvailable) {
+// Some graphics drivers can return a valid PNG with an empty mask without
+// throwing. Check the actual pixels before treating a GPU attempt as a success.
+export async function runWithGpuFallback(run, gpuAvailable, validate = async () => true) {
   if (gpuAvailable) {
     try {
-      return await run('gpu');
+      const result = await run('gpu');
+      if (await validate(result)) return result;
+      console.warn('A aceleração gráfica produziu um resultado vazio; tentando novamente.');
     } catch (error) {
       console.warn('Aceleração gráfica indisponível; usando processamento padrão.', error);
     }
   }
-  return run('cpu');
+  const result = await run('cpu');
+  if (!await validate(result)) {
+    const error = new Error('O modelo não conseguiu identificar o objeto. Tente outra imagem ou ajuste o contraste.');
+    error.code = 'EMPTY_RESULT';
+    throw error;
+  }
+  return result;
+}
+
+// A nearly invisible mask must not be presented as a successful cutout.
+// Four faint pixels are enough to pass, avoiding rejection of small subjects.
+export function hasVisibleAlpha(pixels) {
+  const required = Math.min(4, pixels.length / 4);
+  let visible = 0;
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i] >= 16 && ++visible >= required) return true;
+  }
+  return false;
+}
+
+async function hasVisibleContent(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = await loadImage(url);
+    const canvas = document.createElement('canvas');
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error('Não foi possível verificar o resultado.');
+    // Bound canvas memory for photos from modern high-resolution cameras.
+    const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('Não foi possível verificar o resultado.');
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return hasVisibleAlpha(context.getImageData(0, 0, canvas.width, canvas.height).data);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function loadImage(url) {

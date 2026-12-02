@@ -54,7 +54,9 @@ function App() {
       } catch (e) { URL.revokeObjectURL(resultUrl); throw e; }
     } catch (e) {
       console.error(e);
-      if (run === active.current) setError('Não foi possível processar a imagem. Confira sua conexão e tente novamente.');
+      if (run === active.current) setError(e?.code === 'EMPTY_RESULT'
+        ? 'Não foi possível identificar o produto nesta imagem. Tente outra imagem ou uma foto com mais contraste.'
+        : 'Não foi possível processar a imagem. Confira sua conexão e tente novamente.');
     } finally { if (run === active.current) setBusy(false); }
   }
   function reset() { active.current++; edit.current = null; undo.current = null; drawing.current = null; setCanUndo(false); setBrush(null); setOriginal(null); setResult(null); setBusy(false); setError(''); setCopyMessage(''); setProgress(''); if (input.current) input.current.value = ''; }
